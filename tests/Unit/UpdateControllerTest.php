@@ -16,6 +16,8 @@ beforeEach(function () {
 });
 
 it('returns a specific license key error when the license key is missing', function () {
+    Http::fake(['*/v2/license-by-domain/*' => Http::response(['success' => false, 'message' => 'No verified license found for this domain.'], 404)]);
+
     $response = (new UpdateController())->checkUpdate();
 
     $data = $response->getData(true);
@@ -68,6 +70,8 @@ it('falls back to get_script_version when site_script_version is not set', funct
 });
 
 it('shows the license key configuration notice on the update page', function () {
+    Http::fake(['*/v2/license-by-domain/*' => Http::response(['success' => false, 'message' => 'No verified license found for this domain.'], 404)]);
+
     $view = (new UpdateController())->index();
     $data = $view->getData();
 
@@ -77,6 +81,8 @@ it('shows the license key configuration notice on the update page', function () 
 });
 
 it('refuses to initiate an update when the license key is missing', function () {
+    Http::fake(['*/v2/license-by-domain/*' => Http::response(['success' => false, 'message' => 'No verified license found for this domain.'], 404)]);
+
     $request = Illuminate\Http\Request::create('/update/v2/initiate', 'POST', ['version' => '4.3.0']);
 
     $response = (new UpdateController())->initiate($request);
@@ -117,4 +123,76 @@ it('persists the tenant flag when initiating an update', function () {
         ->and($data['status']['version']['target'])->toBe('4.4.0');
 
     (new UpdateStatusManager())->reset();
+});
+
+it('auto-fills and saves the license key when the domain already has a verified license', function () {
+    config()->set('installer.bundle_pack', true);
+    config()->set('installer.bundle_pack_key', 'bundle-product-uid');
+
+    Http::fake([
+        '*/v2/license-by-domain/*' => Http::response([
+            'success' => true,
+            'message' => 'License found for this domain.',
+            'data' => [
+                'license_key' => 'AUTO-LICENSE-KEY',
+                'product_uid' => 'bundle-product-uid',
+            ],
+        ], 200),
+    ]);
+
+    $licenseKey = xg_auto_resolve_license_key();
+
+    expect($licenseKey)->toBe('AUTO-LICENSE-KEY')
+        ->and(get_static_option('site_license_key'))->toBe('AUTO-LICENSE-KEY')
+        ->and(get_static_option('item_license_status'))->toBe('verified')
+        ->and(get_static_option('license_product_uuid'))->toBe('bundle-product-uid');
+
+    Http::assertSent(function ($request) {
+        return str_contains($request->url(), '/v2/license-by-domain/bundle-product-uid')
+            && $request['site'] === url('/')
+            && $request['has'] === hash_hmac('sha224', 'bundle-product-uid' . url('/'), 'xgenious');
+    });
+});
+
+it('uses the auto-resolved license key for the update check', function () {
+    config()->set('installer.bundle_pack', true);
+    config()->set('installer.bundle_pack_key', 'bundle-product-uid');
+
+    Http::fake([
+        '*/v2/license-by-domain/*' => Http::response([
+            'success' => true,
+            'message' => 'License found for this domain.',
+            'data' => [
+                'license_key' => 'AUTO-LICENSE-KEY',
+                'product_uid' => 'bundle-product-uid',
+            ],
+        ], 200),
+        '*/v2/update-info/AUTO-LICENSE-KEY/*' => Http::response([
+            'success' => true,
+            'message' => 'New version is available!',
+            'data' => [
+                'update_available' => true,
+                'latest_version' => '4.4.0',
+            ],
+        ], 200),
+    ]);
+
+    $response = (new UpdateController())->checkUpdate();
+    $data = $response->getData(true);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($data['success'])->toBeTrue()
+        ->and($data['data']['latest_version'])->toBe('4.4.0')
+        ->and(get_static_option('site_license_key'))->toBe('AUTO-LICENSE-KEY');
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/v2/update-info/AUTO-LICENSE-KEY/bundle-product-uid'));
+});
+
+it('does not call the license lookup when a license key is already set', function () {
+    $GLOBALS['xg_test_static_options']['site_license_key'] = 'EXISTING-KEY';
+
+    Http::fake();
+
+    expect(xg_auto_resolve_license_key())->toBe('EXISTING-KEY');
+    Http::assertNothingSent();
 });

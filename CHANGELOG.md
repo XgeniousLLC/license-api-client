@@ -2,6 +2,12 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.10.0 - 2026-December-28
+
+- Added: automatic license key resolution for domains that already have an active, verified license on the license server. When `site_license_key` is missing, the updater (and the `xg_auto_resolve_license_key()` helper) asks `GET /api/v2/license-by-domain/{product_uid}` for a license bound to the current site domain, saves it to `site_license_key`, marks the site license verified, and continues normally.
+- Added: `UpdateApiClient::findLicenseByDomain()` and `LicenseAutoResolver` service.
+- Changed: the V2 update page, update check, update initiation and the admin License Settings page now auto-fill the license key for an already-licensed domain instead of showing "license key not configured".
+
 ## 6.9.3 - 2026-December-28
 
 - Fixed: the readiness check treated the license server's `ZipArchive` extension requirement as a missing PHP extension because `extension_loaded()` expects the extension name `zip`. `ZipArchive` is now recognized as the `zip` extension (or `ZipArchive` class), so valid PHP setups are no longer blocked with `Missing required PHP extension(s): ZipArchive`.

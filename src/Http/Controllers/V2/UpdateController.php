@@ -53,6 +53,25 @@ class UpdateController extends Controller
     }
 
     /**
+     * Return the configured license key, auto-resolving it from the license
+     * server when this domain already has a verified license.
+     */
+    protected function resolveLicenseKey(?string $productUid): ?string
+    {
+        $licenseKey = get_static_option('site_license_key');
+
+        if (is_string($licenseKey) && trim($licenseKey) !== '') {
+            return trim($licenseKey);
+        }
+
+        if (!$productUid) {
+            return null;
+        }
+
+        return (new \Xgenious\XgApiClient\Services\V2\LicenseAutoResolver())->resolve($productUid);
+    }
+
+    /**
      * Return a specific configuration error when the updater cannot
      * authenticate, instead of one misleading combined message.
      *
@@ -105,9 +124,9 @@ class UpdateController extends Controller
      */
     public function index()
     {
-        $licenseKey = get_static_option('site_license_key');
-        $currentVersion = $this->resolveCurrentVersion();
         $productUid = $this->resolveProductUid();
+        $licenseKey = $this->resolveLicenseKey($productUid);
+        $currentVersion = $this->resolveCurrentVersion();
         $configurationError = $this->configurationError($licenseKey, $productUid);
 
         // Check for existing update status (for resume capability)
@@ -129,9 +148,9 @@ class UpdateController extends Controller
      */
     public function checkUpdate(): JsonResponse
     {
-        $licenseKey = get_static_option('site_license_key');
-        $currentVersion = $this->resolveCurrentVersion() ?? '';
         $productUid = $this->resolveProductUid();
+        $licenseKey = $this->resolveLicenseKey($productUid);
+        $currentVersion = $this->resolveCurrentVersion() ?? '';
 
         if ($error = $this->configurationError($licenseKey, $productUid)) {
             return $this->configurationErrorResponse($error);
@@ -149,8 +168,8 @@ class UpdateController extends Controller
     public function initiate(Request $request): JsonResponse
     {
         $targetVersion = $request->input('version');
-        $licenseKey = get_static_option('site_license_key');
         $productUid = $this->resolveProductUid();
+        $licenseKey = $this->resolveLicenseKey($productUid);
 
         if ($error = $this->configurationError($licenseKey, $productUid)) {
             return $this->configurationErrorResponse($error);

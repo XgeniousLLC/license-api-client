@@ -319,6 +319,54 @@ class UpdateApiClient
     }
 
     /**
+     * Find an already-verified active license for the current site domain.
+     * Used to auto-fill site_license_key when this domain is already licensed
+     * on the license server.
+     */
+    public function findLicenseByDomain(string $productUid, ?string $siteUrl = null): array
+    {
+        try {
+            $site = $siteUrl ?: $this->siteUrl;
+            $hash = hash_hmac('sha224', $productUid . $site, 'xgenious');
+
+            $response = Http::timeout(15)
+                ->withHeaders(['X-Site-Url' => $site])
+                ->get(
+                    "{$this->baseUrl}/v2/license-by-domain/{$productUid}",
+                    [
+                        'site' => $site,
+                        'has' => $hash,
+                    ]
+                );
+
+            if (!$response->successful()) {
+                $body = $response->json();
+                return [
+                    'success' => false,
+                    'message' => (is_array($body) ? $body['message'] ?? null : null) ?? 'Server error: HTTP ' . $response->status(),
+                ];
+            }
+
+            $body = $response->json();
+
+            return is_array($body)
+                ? $body
+                : ['success' => false, 'message' => 'Invalid license lookup response'];
+
+        } catch (\Throwable $e) {
+            Log::warning('License lookup by domain failed', [
+                'product_uid' => $productUid,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
      * Get license key
      */
     public function getLicenseKey(): string

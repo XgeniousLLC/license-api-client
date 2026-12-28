@@ -83,3 +83,20 @@ if (!function_exists('xgNormalizeBaseApiUrl')) {
         return $url;
     }
 }
+
+if (!function_exists('xg_auto_resolve_license_key')) {
+    /**
+     * Get the site license key, automatically resolving it from the license
+     * server when this domain already has a verified active license.
+     */
+    function xg_auto_resolve_license_key(?string $productUid = null): ?string
+    {
+        $licenseKey = get_static_option('site_license_key');
+
+        if (is_string($licenseKey) && trim($licenseKey) !== '') {
+            return trim($licenseKey);
+        }
+
+        return (new \Xgenious\XgApiClient\Services\V2\LicenseAutoResolver())->resolve($productUid);
+    }
+}

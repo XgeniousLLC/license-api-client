@@ -8,6 +8,15 @@ namespace {
         }
     }
 
+    if (!function_exists('update_static_option')) {
+        function update_static_option($optionName, $value): bool
+        {
+            $GLOBALS['xg_test_static_options'][$optionName] = $value;
+
+            return true;
+        }
+    }
+
     if (!function_exists('get_static_option_central')) {
         function get_static_option_central($optionName, $default = null)
         {
