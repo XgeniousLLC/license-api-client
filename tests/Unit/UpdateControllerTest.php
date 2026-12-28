@@ -85,3 +85,36 @@ it('refuses to initiate an update when the license key is missing', function () 
     expect($response->getStatusCode())->toBe(400)
         ->and($data['code'])->toBe('LICENSE_KEY_MISSING');
 });
+
+it('persists the tenant flag when initiating an update', function () {
+    $GLOBALS['xg_test_static_options']['site_license_key'] = 'valid-license';
+    $GLOBALS['xg_test_static_options']['site_script_version'] = '4.2.0';
+
+    Http::fake([
+        '*' => Http::response([
+            'success' => true,
+            'data' => [
+                'total_chunks' => 10,
+                'total_size' => 1000,
+                'chunk_size' => 100,
+                'zip_hash' => 'hash',
+                'total_files' => 100,
+            ],
+        ], 200),
+    ]);
+
+    $request = Illuminate\Http\Request::create('/update/v2/initiate', 'POST', [
+        'version' => '4.4.0',
+        'is_tenant' => true,
+    ]);
+
+    $response = (new UpdateController())->initiate($request);
+    $data = $response->getData(true);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($data['success'])->toBeTrue()
+        ->and($data['status']['is_tenant'])->toBeTrue()
+        ->and($data['status']['version']['target'])->toBe('4.4.0');
+
+    (new UpdateStatusManager())->reset();
+});

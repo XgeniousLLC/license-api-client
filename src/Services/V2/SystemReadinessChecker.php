@@ -72,7 +72,7 @@ class SystemReadinessChecker
     protected function checkExtensions(array $required): array
     {
         $needed = array_unique(array_merge(self::REQUIRED_EXTENSIONS, array_filter($required)));
-        $missing = array_values(array_filter($needed, fn ($ext) => !extension_loaded($ext)));
+        $missing = array_values(array_filter($needed, fn ($ext) => !$this->hasExtension($ext)));
 
         if (!empty($missing)) {
             $list = implode(', ', $missing);
@@ -85,6 +85,32 @@ class SystemReadinessChecker
         }
 
         return $this->result('PHP Extensions', 'pass', 'All required extensions are enabled.');
+    }
+
+    /**
+     * Check whether a required extension is available.
+     *
+     * The license server reports the ZIP class name "ZipArchive" in its
+     * extensions list, while PHP's extension_loaded() expects the extension
+     * name "zip". Accept both so a valid PHP zip setup isn't blocked.
+     */
+    protected function hasExtension(string $extension): bool
+    {
+        $name = strtolower(trim($extension));
+
+        if ($name === '') {
+            return true;
+        }
+
+        if (extension_loaded($name)) {
+            return true;
+        }
+
+        if ($name === 'ziparchive') {
+            return extension_loaded('zip') || class_exists(\ZipArchive::class);
+        }
+
+        return false;
     }
 
     protected function checkMemoryLimit(): array

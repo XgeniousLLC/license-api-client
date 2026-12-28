@@ -185,6 +185,7 @@ class UpdateController extends Controller
         // Initialize status
         $result = $this->statusManager->initiate($targetVersion, [
             'current_version' => $this->resolveCurrentVersion(),
+            'is_tenant' => $request->boolean('is_tenant'),
             'chunked_download' => [
                 'total_chunks' => $chunksInfo['data']['total_chunks'] ?? 0,
                 'total_size' => $chunksInfo['data']['total_size'] ?? 0,

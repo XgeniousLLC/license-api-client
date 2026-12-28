@@ -195,6 +195,10 @@ class UpdateManager {
         this.abortController = new AbortController();
 
         try {
+            // The update-info response from the license server is the source
+            // of truth for whether this product needs tenant migrations.
+            const useTenantMigrations = Boolean(isTenant || this.lastCheckInfo?.is_tenant);
+
             // Check if we can resume an existing update
             const resumePoint = await this.canResume();
 
@@ -207,17 +211,17 @@ class UpdateManager {
                 await this.cancel();
                 this.abortController = new AbortController();
                 this.log(`Starting update to version ${version}`);
-                await this.initiateUpdate(version, isTenant);
+                await this.initiateUpdate(version, useTenantMigrations);
             } else if (resumePoint) {
                 this.log(`Resuming update from phase: ${resumePoint.phase}`);
-                await this.resumeFromPhase(resumePoint, isTenant);
+                await this.resumeFromPhase(resumePoint, useTenantMigrations);
             } else {
                 // Start fresh update
                 if (!version) {
                     throw new Error('Version parameter is required to start a new update. Please check for updates first.');
                 }
                 this.log(`Starting update to version ${version}`);
-                await this.initiateUpdate(version, isTenant);
+                await this.initiateUpdate(version, useTenantMigrations);
             }
         } catch (error) {
             if (error.name === 'AbortError') {
@@ -260,7 +264,7 @@ class UpdateManager {
 
         const initResult = await this.request('/initiate', {
             method: 'POST',
-            body: JSON.stringify({ version }),
+            body: JSON.stringify({ version, is_tenant: Boolean(isTenant) }),
         });
 
         if (!initResult.success) {

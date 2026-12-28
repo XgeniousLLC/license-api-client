@@ -2,6 +2,11 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.9.3 - 2026-December-28
+
+- Fixed: the readiness check treated the license server's `ZipArchive` extension requirement as a missing PHP extension because `extension_loaded()` expects the extension name `zip`. `ZipArchive` is now recognized as the `zip` extension (or `ZipArchive` class), so valid PHP setups are no longer blocked with `Missing required PHP extension(s): ZipArchive`.
+- Fixed: the V2 updater now carries the license server's `is_tenant` flag through the browser orchestration and stores it in the update status. Multi-tenant products now run tenant migrations even when the update panel starts without an existing status file.
+
 ## 6.9.2 - 2026-December-28
 
 - Fixed: when a stale interrupted update exists for an older version (e.g. `4.1.0`) and the admin starts an update to the current release (`4.4.0`), the V2 updater no longer resumes the obsolete target (whose chunks may have been removed from the license server, causing `HTTP 500 - Chunk file not found on server`). It now cancels the old update and starts fresh with the requested version.
