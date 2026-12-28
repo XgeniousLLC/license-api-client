@@ -62,7 +62,12 @@ class SystemReadinessChecker
                 'PHP Version',
                 'fail',
                 "Running PHP {$current}, but this update requires PHP {$required} or newer.",
-                "Ask your hosting provider to upgrade PHP to {$required}+ before updating."
+                "Ask your hosting provider to upgrade PHP to {$required}+ before updating.",
+                [
+                    "Switch this site to PHP {$required} or newer in your hosting panel (cPanel → MultiPHP Manager, Laravel Herd → PHP, or your server config).",
+                    'Restart PHP-FPM or your web server after changing the PHP version.',
+                    'Reload this page and click Try Again.',
+                ]
             );
         }
 
@@ -80,7 +85,13 @@ class SystemReadinessChecker
                 'PHP Extensions',
                 'fail',
                 "Missing required PHP extension(s): {$list}.",
-                "Ask your hosting provider to enable: {$list} (usually via php.ini or a control panel PHP extension manager)."
+                "Ask your hosting provider to enable: {$list} (usually via php.ini or a control panel PHP extension manager).",
+                array_values(array_filter([
+                    $this->phpConfigFileHint(),
+                    "Enable these PHP extensions: {$list} (for example in cPanel → Select PHP Version → Extensions, or uncomment/add extension=... lines in php.ini).",
+                    'Restart PHP-FPM or your web server after enabling extensions.',
+                    'Reload this page and click Try Again.',
+                ]))
             );
         }
 
@@ -127,7 +138,13 @@ class SystemReadinessChecker
                 'Memory Limit',
                 'fail',
                 "memory_limit is {$current}, which is too low to safely complete this update.",
-                'Increase memory_limit to at least 256M (php.ini, .htaccess, or your hosting control panel), then try the update again.'
+                'Increase memory_limit to at least 256M (php.ini, .htaccess, or your hosting control panel), then try the update again.',
+                array_values(array_filter([
+                    $this->phpConfigFileHint(),
+                    'Set memory_limit = 256M (or higher) in php.ini, .htaccess, or your hosting panel PHP settings.',
+                    'Restart PHP-FPM or your web server after saving the change.',
+                    'Reload this page and click Try Again.',
+                ]))
             );
         }
 
@@ -147,7 +164,13 @@ class SystemReadinessChecker
                 'Execution Time Limit',
                 'fail',
                 "max_execution_time is {$limit}s, which is too short to safely complete the merge/extraction steps on this update.",
-                'Increase max_execution_time to at least 300 (or 0 for unlimited) in php.ini, then try the update again.'
+                'Increase max_execution_time to at least 300 (or 0 for unlimited) in php.ini, then try the update again.',
+                array_values(array_filter([
+                    $this->phpConfigFileHint(),
+                    'Change max_execution_time = 300 (or max_execution_time = 0 for unlimited).',
+                    'Restart PHP-FPM or your web server. On Laravel Herd, run: herd restart (or use Herd → Restart).',
+                    'Reload this page, then click Try Again.',
+                ]))
             );
         }
 
@@ -183,7 +206,12 @@ class SystemReadinessChecker
                     $this->formatBytes((int) $free),
                     $this->formatBytes($required)
                 ),
-                'Free up disk space (old logs, backups, unused files) before starting the update.'
+                'Free up disk space (old logs, backups, unused files) before starting the update.',
+                [
+                    'Free at least ' . $this->formatBytes($required) . ' on the server disk that stores this application.',
+                    'Clear old update archives, logs, backups, or unused files if needed.',
+                    'Reload this page and click Try Again.',
+                ]
             );
         }
 
@@ -213,21 +241,41 @@ class SystemReadinessChecker
                 'File Permissions',
                 'fail',
                 "Not writable: {$list}",
-                'Fix ownership/permissions on these paths (typically the web server user needs write access) before updating.'
+                'Fix ownership/permissions on these paths (typically the web server user needs write access) before updating.',
+                [
+                    'Give the web server user (for example www-data, nginx, or your Herd user) write permission to: ' . $list,
+                    'On Linux/macOS: run chown -R <web-user>:<web-group> on those paths, or chmod g+w where appropriate.',
+                    'Reload this page and click Try Again.',
+                ]
             );
         }
 
         return $this->result('File Permissions', 'pass', 'Required directories are writable.');
     }
 
-    protected function result(string $name, string $status, string $message, ?string $suggestion = null): array
+    protected function result(string $name, string $status, string $message, ?string $suggestion = null, array $instructions = []): array
     {
         return [
             'name' => $name,
             'status' => $status, // pass|warning|fail
             'message' => $message,
             'suggestion' => $suggestion,
+            'instructions' => $instructions,
         ];
+    }
+
+    /**
+     * Tell the admin which php.ini file the web server is actually using.
+     */
+    protected function phpConfigFileHint(): ?string
+    {
+        $file = php_ini_loaded_file();
+
+        if (is_string($file) && $file !== '') {
+            return "Open the PHP configuration file used by this site: {$file}";
+        }
+
+        return 'Open the php.ini file used by your web server / PHP-FPM.';
     }
 
     /**

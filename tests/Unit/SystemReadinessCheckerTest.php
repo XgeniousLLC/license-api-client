@@ -27,3 +27,25 @@ it('still fails when an actually missing extension is required', function () {
     expect($result['status'])->toBe('fail')
         ->and($result['message'])->toContain('definitely_missing_xg_extension');
 });
+
+it('includes step-by-step fix instructions when max_execution_time is too short', function () {
+    $previous = ini_get('max_execution_time');
+    ini_set('max_execution_time', '30');
+
+    try {
+        $checker = new SystemReadinessChecker();
+        $method = new ReflectionMethod(SystemReadinessChecker::class, 'checkExecutionTime');
+        $method->setAccessible(true);
+
+        $result = $method->invoke($checker);
+        $steps = implode(' ', $result['instructions']);
+
+        expect($result['status'])->toBe('fail')
+            ->and($result['instructions'])->toBeArray()->not->toBeEmpty()
+            ->and($steps)->toContain('max_execution_time = 300')
+            ->and($steps)->toContain('herd restart')
+            ->and($steps)->toContain('Reload this page');
+    } finally {
+        ini_set('max_execution_time', (string) $previous);
+    }
+});

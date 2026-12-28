@@ -262,6 +262,61 @@
         .banner-body b { color: var(--text); }
         .banner-body a { color: inherit; text-decoration: underline; }
 
+        /* Step-by-step fix instructions for server readiness failures */
+        .fix-panel {
+            margin: 0 0 18px;
+            padding: 16px 18px;
+            border-radius: 12px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+        }
+
+        .fix-heading {
+            font-size: 14px;
+            font-weight: 700;
+            margin: 0 0 10px;
+            color: var(--text);
+        }
+
+        .fix-item {
+            padding: 12px 0;
+            border-top: 1px solid var(--border);
+        }
+
+        .fix-item:first-child {
+            padding-top: 0;
+            border-top: none;
+        }
+
+        .fix-item:last-child {
+            padding-bottom: 0;
+        }
+
+        .fix-item-title {
+            font-size: 14px;
+            font-weight: 700;
+            margin: 0 0 4px;
+            color: var(--danger);
+        }
+
+        .fix-item-msg {
+            font-size: 13.5px;
+            color: var(--text-2);
+            margin: 0 0 8px;
+        }
+
+        .fix-steps {
+            margin: 0;
+            padding-left: 20px;
+            font-size: 13.5px;
+            color: var(--text);
+        }
+
+        .fix-steps li {
+            margin: 5px 0;
+            line-height: 1.5;
+        }
+
         /* Big percentage + status line */
         .big-pct {
             font-family: var(--font-ui);
@@ -666,6 +721,10 @@
                     <p class="banner-body" id="errorMessage"></p>
                     <p class="banner-body" id="errorHint" hidden>Set it under <a href="{{ route('license.activation') }}">General Settings &rarr; License Settings</a>, then try again.</p>
                 </div>
+                <div id="errorInstructions" class="fix-panel" hidden>
+                    <p class="fix-heading">How to fix this</p>
+                    <div id="errorInstructionsList"></div>
+                </div>
                 <details class="tech">
                     <summary>Show technical details</summary>
                     <div class="tech-body">
@@ -950,12 +1009,70 @@
         // Handle errors - inline state, no browser alert()
         function handleError(error) {
             document.getElementById('updateProgressSection').hidden = true;
-            showError(error.message || 'Something went wrong during the update.');
+            showError(error.message || 'Something went wrong during the update.', error);
         }
 
-        function showError(message) {
-            document.getElementById('errorMessage').textContent = message;
-            const isLicenseKeyError = /license key (?:is )?not configured|license key or product uid not configured/i.test(message || '');
+        function renderReadinessInstructions(checks) {
+            const panel = document.getElementById('errorInstructions');
+            const list = document.getElementById('errorInstructionsList');
+            list.innerHTML = '';
+
+            if (!Array.isArray(checks) || checks.length === 0) {
+                panel.hidden = true;
+                return;
+            }
+
+            checks.forEach((check) => {
+                const item = document.createElement('div');
+                item.className = 'fix-item';
+
+                const title = document.createElement('p');
+                title.className = 'fix-item-title';
+                title.textContent = check.name || 'Server requirement';
+                item.appendChild(title);
+
+                if (check.message) {
+                    const msg = document.createElement('p');
+                    msg.className = 'fix-item-msg';
+                    msg.textContent = check.message;
+                    item.appendChild(msg);
+                }
+
+                const steps = Array.isArray(check.instructions) && check.instructions.length > 0
+                    ? check.instructions
+                    : (check.suggestion ? [check.suggestion] : []);
+
+                if (steps.length > 0) {
+                    const ol = document.createElement('ol');
+                    ol.className = 'fix-steps';
+                    steps.forEach((step) => {
+                        const li = document.createElement('li');
+                        li.textContent = step;
+                        ol.appendChild(li);
+                    });
+                    item.appendChild(ol);
+                }
+
+                list.appendChild(item);
+            });
+
+            panel.hidden = false;
+        }
+
+        function showError(message, error = null) {
+            const readinessChecks = error && Array.isArray(error.checks) ? error.checks : [];
+
+            if (readinessChecks.length > 0) {
+                document.getElementById('errorMessage').textContent =
+                    'Your server needs a small configuration change before this update can run. Follow the instructions below, then click Try Again.';
+                renderReadinessInstructions(readinessChecks);
+            } else {
+                renderReadinessInstructions([]);
+                document.getElementById('errorMessage').textContent = message;
+            }
+
+            const isLicenseKeyError = readinessChecks.length === 0
+                && /license key (?:is )?not configured|license key or product uid not configured/i.test(message || '');
             document.getElementById('errorHint').hidden = !isLicenseKeyError;
             document.getElementById('updateErrorSection').hidden = false;
         }

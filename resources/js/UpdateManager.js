@@ -282,7 +282,15 @@ class UpdateManager {
 
         // Verify this server can actually complete an update of this size
         // before spending any time/bandwidth on it.
-        await this.runSystemCheck(initResult.status.download.total_size);
+        try {
+            await this.runSystemCheck(initResult.status.download.total_size);
+        } catch (error) {
+            // Clear the freshly initialized status so the admin can fix the
+            // server setting and retry cleanly instead of resuming past the
+            // readiness check later.
+            await this.cancel();
+            throw error;
+        }
 
         // Continue with download phase
         await this.runDownloadPhase();
@@ -415,7 +423,10 @@ class UpdateManager {
 
         if (failed.length > 0) {
             const details = failed.map((c) => `${c.name}: ${c.message}${c.suggestion ? ` — ${c.suggestion}` : ''}`).join(' | ');
-            throw new Error(`Server is not ready for this update. ${details}`);
+            const error = new Error(`Server is not ready for this update. ${details}`);
+            error.code = 'SERVER_NOT_READY';
+            error.checks = failed;
+            throw error;
         }
 
         this.log('Server readiness check passed.');

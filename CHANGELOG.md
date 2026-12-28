@@ -2,6 +2,12 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.10.1 - 2026-December-28
+
+- Changed: server-readiness failures now display structured, step-by-step **"How to fix this"** instructions instead of one long error sentence. Each failed check shows its issue plus numbered fix steps (including the active `php.ini` path, setting `max_execution_time = 300` / `0`, restarting PHP-FPM / `herd restart`, and retrying).
+- Added: readiness check results now include `instructions` arrays for PHP version, extensions, memory limit, execution time, disk space, and file permissions.
+- Fixed: when a readiness check fails after `/initiate`, the initialized update status is cancelled before showing the error, so retrying runs the readiness check again instead of bypassing it via a resume.
+
 ## 6.10.0 - 2026-December-28
 
 - Added: automatic license key resolution for domains that already have an active, verified license on the license server. When `site_license_key` is missing, the updater (and the `xg_auto_resolve_license_key()` helper) asks `GET /api/v2/license-by-domain/{product_uid}` for a license bound to the current site domain, saves it to `site_license_key`, marks the site license verified, and continues normally.
