@@ -512,6 +512,24 @@
             <p class="app-title">System Update</p>
             <p class="app-sub" id="versionSubtitle">You're on version <span class="version-badge">{{ $currentVersion ?? 'Unknown' }}</span></p>
 
+            @php
+                $configError = $configurationError ?? null;
+                $configErrorCode = $configError['code'] ?? null;
+            @endphp
+
+            @if($configError)
+                <div class="banner err" id="configErrorBanner" style="margin-top:0;margin-bottom:22px;">
+                    <p class="banner-title">{{ $configErrorCode === 'PRODUCT_UID_MISSING' ? 'Product configuration is incomplete' : 'License key not configured' }}</p>
+                    <p class="banner-body">
+                        @if($configErrorCode === 'PRODUCT_UID_MISSING')
+                            The updater product UID is missing. Set <code>installer.bundle_pack_key</code> in <code>config/installer.php</code> (or <code>xgapiclient.has_token</code> in <code>config/xgapiclient.php</code>), then reload this page.
+                        @else
+                            Add your license key under <a href="{{ route('license.activation') }}">General Settings &rarr; License Settings</a>, then reload this page to check for updates.
+                        @endif
+                    </p>
+                </div>
+            @endif
+
             <!-- Six-step tracker -->
             <div class="stepper">
                 <div class="phase-item" data-phase="check" data-num="1">
@@ -588,7 +606,7 @@
 
                     <div class="actions end">
                         <button id="btnDismissAvailable" class="btn-link" onclick="dismissUpdateAvailable()" hidden>Not now</button>
-                        <button id="btnCheckUpdate" class="btn btn-primary" onclick="checkForUpdate()">Check for Updates</button>
+                        <button id="btnCheckUpdate" class="btn btn-primary" onclick="checkForUpdate()" @disabled($configError)>Check for Updates</button>
                         <button id="btnStartUpdate" class="btn btn-primary" onclick="startUpdate()" hidden>Update Now</button>
                     </div>
                 </div>
@@ -937,7 +955,8 @@
 
         function showError(message) {
             document.getElementById('errorMessage').textContent = message;
-            document.getElementById('errorHint').hidden = !/license key or product uid not configured/i.test(message || '');
+            const isLicenseKeyError = /license key (?:is )?not configured|license key or product uid not configured/i.test(message || '');
+            document.getElementById('errorHint').hidden = !isLicenseKeyError;
             document.getElementById('updateErrorSection').hidden = false;
         }
 
@@ -964,8 +983,8 @@
             return labels[phase] || phase || '-';
         }
 
-        // Auto-check on load if there's nothing to resume
-        @if(!$canResume)
+        // Auto-check on load if there's nothing to resume and the updater is configured
+        @if(!$canResume && !$configError)
         document.addEventListener('DOMContentLoaded', checkForUpdate);
         @endif
     </script>

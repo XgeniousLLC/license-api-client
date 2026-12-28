@@ -2,6 +2,13 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.9.1 - 2026-December-28
+
+- Fixed: the V2 update check no longer returns the misleading "License key or product UID not configured" message when only the license key is missing. It now returns a specific error `code` and message for a missing license key (`LICENSE_KEY_MISSING`), a missing product UID (`PRODUCT_UID_MISSING`), or both missing (`LICENSE_AND_PRODUCT_UID_MISSING`).
+- Changed: the V2 System Update page now shows a clear inline configuration notice with a link to General Settings → License Settings before running the update check when the license key is not configured, instead of making the admin click "Check for Updates" to discover it.
+- Fixed: the V2 updater now falls back to `get_script_version` (local or central static option) when `site_script_version` is not set, so update checks send the real current version to the license server.
+- Fixed: starting an update now validates the license key and product UID up front instead of calling the license server with empty credentials.
+
 ## 6.8.0 - 2026-October-08
 
 - Added: Smart retry logic for update downloads - the package now handles HTTP 202 responses when update chunks aren't ready yet, implementing exponential backoff with configurable retry attempts (default: 5 retries)

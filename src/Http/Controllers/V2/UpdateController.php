@@ -21,20 +21,94 @@ class UpdateController extends Controller
     }
 
     /**
+     * Resolve the product UID from installer or package config.
+     */
+    protected function resolveProductUid(): ?string
+    {
+        $isBundlePack = config('installer.bundle_pack', false);
+
+        $productUid = $isBundlePack
+            ? config('installer.bundle_pack_key')
+            : config('xgapiclient.has_token');
+
+        return is_string($productUid) && trim($productUid) !== '' ? trim($productUid) : null;
+    }
+
+    /**
+     * Resolve the installed script version across host-app naming conventions.
+     */
+    protected function resolveCurrentVersion(): ?string
+    {
+        $version = get_static_option('site_script_version');
+
+        if (empty($version)) {
+            $version = get_static_option('get_script_version');
+        }
+
+        if (empty($version) && function_exists('get_static_option_central')) {
+            $version = get_static_option_central('get_script_version');
+        }
+
+        return is_string($version) && trim($version) !== '' ? trim($version) : null;
+    }
+
+    /**
+     * Return a specific configuration error when the updater cannot
+     * authenticate, instead of one misleading combined message.
+     *
+     * @return array{code: string, message: string}|null
+     */
+    protected function configurationError(?string $licenseKey, ?string $productUid): ?array
+    {
+        $licenseKey = is_string($licenseKey) && trim($licenseKey) !== '' ? trim($licenseKey) : null;
+
+        if ($licenseKey && $productUid) {
+            return null;
+        }
+
+        if (!$licenseKey && !$productUid) {
+            return [
+                'code' => 'LICENSE_AND_PRODUCT_UID_MISSING',
+                'message' => 'License key and product UID are not configured. Set your license under General Settings → License Settings, then try again.',
+            ];
+        }
+
+        if (!$licenseKey) {
+            return [
+                'code' => 'LICENSE_KEY_MISSING',
+                'message' => 'License key is not configured. Set it under General Settings → License Settings, then try again.',
+            ];
+        }
+
+        return [
+            'code' => 'PRODUCT_UID_MISSING',
+            'message' => 'Product UID is not configured. Set installer.bundle_pack_key or xgapiclient.has_token, then try again.',
+        ];
+    }
+
+    /**
+     * Build the standardized configuration error response.
+     *
+     * @param array{code: string, message: string} $error
+     */
+    protected function configurationErrorResponse(array $error): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'code' => $error['code'],
+            'message' => $error['message'],
+        ], 400);
+    }
+
+    /**
      * Show the V2 update page
      */
     public function index()
     {
         $licenseKey = get_static_option('site_license_key');
-        $currentVersion = get_static_option('site_script_version');
-        
-        // Check if bundle pack is enabled in installer config
-        $isBundlePack = config('installer.bundle_pack', false);
-        
-        // Use bundle pack key if enabled, otherwise use product UID
-        $productUid = $isBundlePack 
-            ? config('installer.bundle_pack_key') 
-            : config('xgapiclient.has_token');
+        $currentVersion = $this->resolveCurrentVersion();
+        $productUid = $this->resolveProductUid();
+        $configurationError = $this->configurationError($licenseKey, $productUid);
 
         // Check for existing update status (for resume capability)
         $existingStatus = $this->statusManager->getStatus();
@@ -44,6 +118,7 @@ class UpdateController extends Controller
             'licenseKey',
             'currentVersion',
             'productUid',
+            'configurationError',
             'existingStatus',
             'canResume'
         ));
@@ -55,24 +130,14 @@ class UpdateController extends Controller
     public function checkUpdate(): JsonResponse
     {
         $licenseKey = get_static_option('site_license_key');
-        $currentVersion = get_static_option('site_script_version');
-        
-        // Check if bundle pack is enabled in installer config
-        $isBundlePack = config('installer.bundle_pack', false);
-        
-        // Use bundle pack key if enabled, otherwise use product UID
-        $productUid = $isBundlePack 
-            ? config('installer.bundle_pack_key') 
-            : config('xgapiclient.has_token');
+        $currentVersion = $this->resolveCurrentVersion() ?? '';
+        $productUid = $this->resolveProductUid();
 
-        if (!$licenseKey || !$productUid) {
-            return response()->json([
-                'success' => false,
-                'message' => 'License key or product UID not configured',
-            ], 400);
+        if ($error = $this->configurationError($licenseKey, $productUid)) {
+            return $this->configurationErrorResponse($error);
         }
 
-        $this->apiClient->setCredentials($licenseKey, $productUid);
+        $this->apiClient->setCredentials(trim($licenseKey), $productUid);
         $result = $this->apiClient->checkForUpdate($currentVersion);
 
         return response()->json($result);
@@ -85,14 +150,11 @@ class UpdateController extends Controller
     {
         $targetVersion = $request->input('version');
         $licenseKey = get_static_option('site_license_key');
+        $productUid = $this->resolveProductUid();
 
-        // Check if bundle pack is enabled in installer config
-        $isBundlePack = config('installer.bundle_pack', false);
-        
-        // Use bundle pack key if enabled, otherwise use product UID
-        $productUid = $isBundlePack 
-            ? config('installer.bundle_pack_key') 
-            : config('xgapiclient.has_token');
+        if ($error = $this->configurationError($licenseKey, $productUid)) {
+            return $this->configurationErrorResponse($error);
+        }
 
         if (!$targetVersion) {
             return response()->json([
@@ -101,7 +163,7 @@ class UpdateController extends Controller
             ], 400);
         }
 
-        $this->apiClient->setCredentials($licenseKey, $productUid);
+        $this->apiClient->setCredentials(trim($licenseKey), $productUid);
 
         // Get chunks info from server
         $chunksInfo = $this->apiClient->getChunks($targetVersion);
@@ -122,7 +184,7 @@ class UpdateController extends Controller
 
         // Initialize status
         $result = $this->statusManager->initiate($targetVersion, [
-            'current_version' => get_static_option('site_script_version'),
+            'current_version' => $this->resolveCurrentVersion(),
             'chunked_download' => [
                 'total_chunks' => $chunksInfo['data']['total_chunks'] ?? 0,
                 'total_size' => $chunksInfo['data']['total_size'] ?? 0,
