@@ -2,6 +2,12 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.10.2 - 2026-December-28
+
+- Fixed: the V2 replacement phase could make the running site unbootable mid-update by copying a new provider/kernel/middleware/manifest before the route and middleware files it references existed (e.g. `Modules/Pos/Providers/RouteServiceProvider.php` required `Modules/Pos/Routes/api.php` before that file was replaced). Replacement now uses a dependency-safe order: ordinary files first, then routes/config/middleware, then kernels/providers, and module manifests last.
+- Fixed: if an update is resumed with an old-order cached replacement list, the package now detects it, rebuilds a safely ordered list and restarts replacement from batch 0 (file copies are idempotent).
+- Changed: existing backup files are preserved when replacement is restarted, instead of being overwritten with already-updated files.
+
 ## 6.10.1 - 2026-December-28
 
 - Changed: server-readiness failures now display structured, step-by-step **"How to fix this"** instructions instead of one long error sentence. Each failed check shows its issue plus numbered fix steps (including the active `php.ini` path, setting `max_execution_time = 300` / `0`, restarting PHP-FPM / `herd restart`, and retrying).

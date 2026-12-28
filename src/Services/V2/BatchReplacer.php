@@ -78,9 +78,26 @@ class BatchReplacer
 
         try {
             $realRoot = $this->detectUpdateRoot($paths['extracted']);
+            $needsOrderingMigration = !$this->fileListBuilt && $this->cachedFileListNeedsOrderMigration();
 
             if (!$this->fileListBuilt) {
                 $this->buildFileList($paths['extracted']);
+
+                if ($needsOrderingMigration) {
+                    // The list was built by an older package version in raw
+                    // filesystem order. Restart replacement from batch 0 with
+                    // the dependency-safe order; file copies are idempotent.
+                    $batchNumber = 0;
+                    $this->statusManager->updatePhase('replacement', [
+                        'status' => 'in_progress',
+                        'replaced_files' => 0,
+                        'skipped_files' => 0,
+                        'current_batch' => 0,
+                        'percent' => 0,
+                        'current_file' => null,
+                    ]);
+                    $this->statusManager->addLog('Replacement order upgraded; restarting replacement safely from the beginning.');
+                }
             }
 
             if ($batchNumber === 0 && !$this->composerAnalyzed) {
@@ -326,10 +343,120 @@ class BatchReplacer
             $this->fileList[] = $relativePath;
         }
 
+        $this->fileList = $this->sortFileListForSafeReplacement($this->fileList);
         $this->fileListBuilt = true;
 
         $this->saveCachedFileList();
         $this->refreshFileListTotals();
+    }
+
+    /**
+     * Sort replacement files so the currently running app stays bootable
+     * between batches.
+     *
+     * Replacing a provider/kernel/middleware/manifest before the new route,
+     * middleware or provider files actually exist makes the next request
+     * fail while Laravel boots (e.g. a new RouteServiceProvider requiring a
+     * Routes/api.php that has not been copied yet). Copy ordinary files
+     * first, then routes/config/middleware, then providers, and module
+     * manifests last.
+     */
+    protected function sortFileListForSafeReplacement(array $files): array
+    {
+        $buckets = [];
+
+        foreach ($files as $relativePath) {
+            $priority = $this->fileReplacementPriority($relativePath);
+            $buckets[$priority][] = $relativePath;
+        }
+
+        ksort($buckets);
+
+        $sorted = [];
+        foreach ($buckets as $bucket) {
+            foreach ($bucket as $file) {
+                $sorted[] = $file;
+            }
+        }
+
+        return $sorted;
+    }
+
+    protected function fileReplacementPriority(string $relativePath): int
+    {
+        $path = ltrim(str_replace('\\', '/', $relativePath), '/');
+
+        // Module/plugin manifests enable providers; update them only after
+        // every provider and class file is in place.
+        if ($path === 'modules_statuses.json'
+            || preg_match('#^Modules/[^/]+/(module|plugin)\.json$#i', $path)
+            || preg_match('#^plugins/[^/]+/(plugin|config)\.json$#i', $path)) {
+            return 60;
+        }
+
+        // Service providers and bootstrap files boot the app - copy last.
+        if (str_starts_with($path, 'app/Providers/')
+            || str_starts_with($path, 'bootstrap/')
+            || preg_match('#^Modules/[^/]+/Providers/#i', $path)) {
+            return 50;
+        }
+
+        // HTTP / console kernels reference middleware classes - copy after
+        // middleware files themselves.
+        if ($path === 'app/Http/Kernel.php'
+            || $path === 'app/Console/Kernel.php'
+            || str_starts_with($path, 'app/Exceptions/')) {
+            return 45;
+        }
+
+        if (str_starts_with($path, 'app/Http/Middleware/')
+            || preg_match('#^Modules/[^/]+/Http/Middleware/#i', $path)) {
+            return 40;
+        }
+
+        // Config is read during app boot; keep it ahead of providers.
+        if (str_starts_with($path, 'config/')
+            || preg_match('#^Modules/[^/]+/Config/#i', $path)) {
+            return 30;
+        }
+
+        // Route files are required by providers on boot - copy after all
+        // classes/controllers exist, but before new providers are activated.
+        if (str_starts_with($path, 'routes/')
+            || preg_match('#^Modules/[^/]+/Routes/#i', $path)) {
+            return 20;
+        }
+
+        return 0;
+    }
+
+    /**
+     * Whether a cached file list from an older package lacks the safe
+     * replacement order marker.
+     */
+    protected function cachedFileListNeedsOrderMigration(): bool
+    {
+        try {
+            $cachePath = $this->fileListCachePath();
+
+            if (!is_file($cachePath)) {
+                return false;
+            }
+
+            $cached = json_decode((string) @file_get_contents($cachePath), true);
+
+            if (!is_array($cached) || empty($cached['files']) || !is_array($cached['files'])) {
+                return false;
+            }
+
+            $status = $this->statusManager->getStatus();
+
+            return $status
+                && ($cached['update_id'] ?? null) === ($status['update_id'] ?? null)
+                && ($cached['order_version'] ?? 1) < 2;
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /**
@@ -373,6 +500,10 @@ class BatchReplacer
                 return false;
             }
 
+            if (($cached['order_version'] ?? 1) < 2) {
+                return false;
+            }
+
             $status = $this->statusManager->getStatus();
 
             if (!$status || ($cached['update_id'] ?? null) !== ($status['update_id'] ?? null)) {
@@ -400,6 +531,7 @@ class BatchReplacer
 
             File::put($this->fileListCachePath(), json_encode([
                 'update_id' => $status['update_id'] ?? null,
+                'order_version' => 2,
                 'built_at' => date('c'),
                 'files' => $this->fileList,
             ]));
@@ -609,7 +741,11 @@ class BatchReplacer
                 File::makeDirectory($backupDir, 0755, true);
             }
 
-            File::copy($originalPath, $backupPath);
+            // Keep the first/original backup if replacement is re-run after
+            // a resume or ordering migration.
+            if (!File::exists($backupPath)) {
+                File::copy($originalPath, $backupPath);
+            }
         } catch (\Throwable $e) {
             Log::warning("Failed to backup file: {$relativePath}", ['error' => $e->getMessage()]);
         }
