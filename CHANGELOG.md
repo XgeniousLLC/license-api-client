@@ -2,6 +2,11 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.9.2 - 2026-December-28
+
+- Fixed: when a stale interrupted update exists for an older version (e.g. `4.1.0`) and the admin starts an update to the current release (`4.4.0`), the V2 updater no longer resumes the obsolete target (whose chunks may have been removed from the license server, causing `HTTP 500 - Chunk file not found on server`). It now cancels the old update and starts fresh with the requested version.
+- Fixed: cancel requests now actually reach the server. `cancel()` aborted its controller and then reused the same aborted signal for `POST /update/v2/cancel`, so the request was rejected before being sent and stale update status could not be cleared from the UI.
+
 ## 6.9.1 - 2026-December-28
 
 - Fixed: the V2 update check no longer returns the misleading "License key or product UID not configured" message when only the license key is missing. It now returns a specific error `code` and message for a missing license key (`LICENSE_KEY_MISSING`), a missing product UID (`PRODUCT_UID_MISSING`), or both missing (`LICENSE_AND_PRODUCT_UID_MISSING`).

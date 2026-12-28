@@ -198,7 +198,17 @@ class UpdateManager {
             // Check if we can resume an existing update
             const resumePoint = await this.canResume();
 
-            if (resumePoint) {
+            if (resumePoint && version && resumePoint.target_version
+                && this.normalizeVersion(resumePoint.target_version) !== this.normalizeVersion(version)) {
+                // The interrupted update targets an older release whose chunks
+                // may no longer exist on the license server. Never resume it
+                // when the admin is trying to install a different version.
+                this.log(`Interrupted update is for v${resumePoint.target_version}, but v${version} is being installed. Discarding the old update...`, 'warning');
+                await this.cancel();
+                this.abortController = new AbortController();
+                this.log(`Starting update to version ${version}`);
+                await this.initiateUpdate(version, isTenant);
+            } else if (resumePoint) {
                 this.log(`Resuming update from phase: ${resumePoint.phase}`);
                 await this.resumeFromPhase(resumePoint, isTenant);
             } else {
@@ -641,6 +651,10 @@ class UpdateManager {
     async cancel() {
         if (this.abortController) {
             this.abortController.abort();
+            // Drop the aborted controller before calling /cancel, otherwise
+            // request() attaches its aborted signal and the cancel request
+            // never reaches the server.
+            this.abortController = null;
         }
 
         try {
@@ -658,6 +672,13 @@ class UpdateManager {
      */
     sleep(ms) {
         return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    /**
+     * Normalize a version string for comparison (v4.4.0 === 4.4.0).
+     */
+    normalizeVersion(version) {
+        return String(version || '').trim().replace(/^v/i, '');
     }
 
     /**
