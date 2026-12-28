@@ -8,6 +8,8 @@ use Illuminate\Support\Str;
 
 class UpdateStatusManager
 {
+    protected static int $lockDepth = 0;
+
     protected string $statusDir;
     protected string $statusFile;
 
@@ -21,6 +23,13 @@ class UpdateStatusManager
      * Initialize a new update session
      */
     public function initiate(string $targetVersion, array $updateInfo): array
+    {
+        return $this->withStatusLock(function () use ($targetVersion, $updateInfo) {
+            return $this->initiateUnlocked($targetVersion, $updateInfo);
+        });
+    }
+
+    protected function initiateUnlocked(string $targetVersion, array $updateInfo): array
     {
         $this->ensureDirectoryExists();
 
@@ -114,11 +123,13 @@ class UpdateStatusManager
      */
     public function update(array $data): array
     {
-        $status = $this->getStatus() ?? [];
-        $status = array_merge($status, $data);
-        $status['last_activity'] = now()->toIso8601String();
-        $this->save($status);
-        return $status;
+        return $this->withStatusLock(function () use ($data) {
+            $status = $this->getStatus() ?? [];
+            $status = array_merge($status, $data);
+            $status['last_activity'] = now()->toIso8601String();
+            $this->save($status);
+            return $status;
+        });
     }
 
     /**
@@ -126,18 +137,20 @@ class UpdateStatusManager
      */
     public function updatePhase(string $phase, array $data): array
     {
-        $status = $this->getStatus() ?? [];
-        $status['phase'] = $phase;
+        return $this->withStatusLock(function () use ($phase, $data) {
+            $status = $this->getStatus() ?? [];
+            $status['phase'] = $phase;
 
-        if (isset($status[$phase])) {
-            $status[$phase] = array_merge($status[$phase], $data);
-        } else {
-            $status[$phase] = $data;
-        }
+            if (isset($status[$phase]) && is_array($status[$phase])) {
+                $status[$phase] = array_merge($status[$phase], $data);
+            } else {
+                $status[$phase] = $data;
+            }
 
-        $status['last_activity'] = now()->toIso8601String();
-        $this->save($status);
-        return $status;
+            $status['last_activity'] = now()->toIso8601String();
+            $this->save($status);
+            return $status;
+        });
     }
 
     /**
@@ -145,23 +158,27 @@ class UpdateStatusManager
      */
     public function markChunkCompleted(int $chunkIndex, string $hash, int $size): array
     {
-        $status = $this->getStatus();
+        return $this->withStatusLock(function () use ($chunkIndex, $hash, $size) {
+            $status = $this->getStatus();
 
-        if (!in_array($chunkIndex, $status['download']['completed_chunks'])) {
-            $status['download']['completed_chunks'][] = $chunkIndex;
-            sort($status['download']['completed_chunks']);
-        }
+            if ($status) {
+                if (!in_array($chunkIndex, $status['download']['completed_chunks'])) {
+                    $status['download']['completed_chunks'][] = $chunkIndex;
+                    sort($status['download']['completed_chunks']);
+                }
 
-        $status['download']['chunk_hashes'][$chunkIndex] = $hash;
-        $status['download']['downloaded_size'] += $size;
-        $status['download']['percent'] = $status['download']['total_chunks'] > 0
-            ? round((count($status['download']['completed_chunks']) / $status['download']['total_chunks']) * 100)
-            : 0;
+                $status['download']['chunk_hashes'][$chunkIndex] = $hash;
+                $status['download']['downloaded_size'] += $size;
+                $status['download']['percent'] = $status['download']['total_chunks'] > 0
+                    ? round((count($status['download']['completed_chunks']) / $status['download']['total_chunks']) * 100)
+                    : 0;
 
-        $status['last_activity'] = now()->toIso8601String();
-        $this->save($status);
+                $status['last_activity'] = now()->toIso8601String();
+                $this->save($status);
+            }
 
-        return $status;
+            return $status;
+        });
     }
 
     /**
@@ -169,20 +186,22 @@ class UpdateStatusManager
      */
     public function addLog(string $message): void
     {
-        $status = $this->getStatus();
-        if ($status) {
-            $status['log'][] = [
-                'time' => now()->format('H:i:s'),
-                'message' => $message,
-            ];
+        $this->withStatusLock(function () use ($message) {
+            $status = $this->getStatus();
+            if ($status) {
+                $status['log'][] = [
+                    'time' => now()->format('H:i:s'),
+                    'message' => $message,
+                ];
 
-            // Keep only last 100 log entries
-            if (count($status['log']) > 100) {
-                $status['log'] = array_slice($status['log'], -100);
+                // Keep only last 100 log entries
+                if (count($status['log']) > 100) {
+                    $status['log'] = array_slice($status['log'], -100);
+                }
+
+                $this->save($status);
             }
-
-            $this->save($status);
-        }
+        });
     }
 
     /**
@@ -194,17 +213,19 @@ class UpdateStatusManager
      */
     public function recordError(string $type, string $message, array $context = []): void
     {
-        $status = $this->getStatus();
-        if ($status) {
-            $status['errors'][] = [
-                'type' => $type,
-                'message' => $message,
-                'context' => $context,
-                'occurred_at' => now()->toIso8601String(),
-            ];
-            $status['phase'] = 'error';
-            $this->save($status);
-        }
+        $this->withStatusLock(function () use ($type, $message, $context) {
+            $status = $this->getStatus();
+            if ($status) {
+                $status['errors'][] = [
+                    'type' => $type,
+                    'message' => $message,
+                    'context' => $context,
+                    'occurred_at' => now()->toIso8601String(),
+                ];
+                $status['phase'] = 'error';
+                $this->save($status);
+            }
+        });
 
         $this->bringSiteUp();
     }
@@ -237,11 +258,13 @@ class UpdateStatusManager
         }
 
         try {
-            $status = $this->getStatus();
-            if ($status && ($status['maintenance_mode'] ?? false)) {
-                $status['maintenance_mode'] = false;
-                $this->save($status);
-            }
+            $this->withStatusLock(function () {
+                $status = $this->getStatus();
+                if ($status && ($status['maintenance_mode'] ?? false)) {
+                    $status['maintenance_mode'] = false;
+                    $this->save($status);
+                }
+            });
         } catch (\Throwable $ignored) {
         }
     }
@@ -300,11 +323,18 @@ class UpdateStatusManager
      */
     public function markComplete(): array
     {
-        $status = $this->getStatus();
-        $status['phase'] = 'completed';
-        $status['completed_at'] = now()->toIso8601String();
-        $status['last_activity'] = now()->toIso8601String();
-        $this->save($status);
+        $status = $this->withStatusLock(function () {
+            $status = $this->getStatus();
+            if ($status) {
+                $status['phase'] = 'completed';
+                $status['completed_at'] = now()->toIso8601String();
+                $status['last_activity'] = now()->toIso8601String();
+                $this->save($status);
+            }
+
+            return $status;
+        });
+
         $this->addLog('Update completed successfully');
         return $status;
     }
@@ -318,30 +348,86 @@ class UpdateStatusManager
      */
     public function reset(): void
     {
-        $this->bringSiteUp();
+        $this->withStatusLock(function () {
+            $this->bringSiteUp();
 
-        if (File::exists($this->statusFile)) {
-            File::delete($this->statusFile);
-        }
+            if (File::exists($this->statusFile)) {
+                File::delete($this->statusFile);
+            }
 
-        // Dotfiles are ignored by cleanDirectory()'s file listing, so
-        // remove the replacer's cached file list explicitly.
-        $cachedFileList = $this->statusDir . '/.replacement-file-list.json';
-        if (is_file($cachedFileList)) {
-            @unlink($cachedFileList);
-        }
+            // Dotfiles are ignored by cleanDirectory()'s file listing, so
+            // remove the replacer's cached file list explicitly.
+            $cachedFileList = $this->statusDir . '/.replacement-file-list.json';
+            if (is_file($cachedFileList)) {
+                @unlink($cachedFileList);
+            }
 
-        // Clean up update directory contents but keep directory
-        $this->cleanDirectory($this->statusDir);
+            // Clean up update directory contents but keep directory
+            $this->cleanDirectory($this->statusDir);
+        });
     }
 
     /**
-     * Save status to file
+     * Whether the status file has the complete structure expected by the
+     * V2 update controllers (a partial/corrupted status must produce a
+     * clear error instead of undefined-array-key PHP errors).
+     */
+    public function isCompleteStatus(?array $status): bool
+    {
+        return is_array($status)
+            && isset($status['update_id'], $status['version'], $status['phase'])
+            && isset($status['download'], $status['extraction'], $status['replacement'], $status['migration']);
+    }
+
+    /**
+     * Serialize read-modify-write status operations across concurrent
+     * requests. Re-entrant within the same PHP process.
+     */
+    protected function withStatusLock(callable $callback)
+    {
+        if (static::$lockDepth > 0) {
+            return $callback();
+        }
+
+        $this->ensureDirectoryExists();
+        $handle = @fopen($this->statusDir . '/.update-status.lock', 'c');
+
+        if ($handle) {
+            @flock($handle, LOCK_EX);
+        }
+
+        static::$lockDepth++;
+
+        try {
+            return $callback();
+        } finally {
+            static::$lockDepth--;
+
+            if ($handle) {
+                @flock($handle, LOCK_UN);
+                @fclose($handle);
+            }
+        }
+    }
+
+    /**
+     * Save status to file atomically: write a temp file in the same
+     * directory then rename over the real status file, so concurrent
+     * readers never observe a half-written/empty JSON file.
      */
     protected function save(array $status): void
     {
         $this->ensureDirectoryExists();
-        File::put($this->statusFile, json_encode($status, JSON_PRETTY_PRINT));
+
+        $json = json_encode($status, JSON_PRETTY_PRINT);
+        $tmp = $this->statusFile . '.tmp.' . getmypid() . '.' . uniqid('', true);
+
+        if (@file_put_contents($tmp, $json, LOCK_EX) !== false && @rename($tmp, $this->statusFile)) {
+            return;
+        }
+
+        @unlink($tmp);
+        File::put($this->statusFile, $json);
     }
 
     /**
@@ -408,13 +494,16 @@ class UpdateStatusManager
      */
     public function markCancelled(): void
     {
-        $status = $this->getStatus();
-        if ($status) {
-            $status['phase'] = 'cancelled';
-            $status['cancelled_at'] = now()->toIso8601String();
-            $this->save($status);
-            $this->addLog('Update cancelled by user');
-        }
+        $this->withStatusLock(function () {
+            $status = $this->getStatus();
+            if ($status) {
+                $status['phase'] = 'cancelled';
+                $status['cancelled_at'] = now()->toIso8601String();
+                $this->save($status);
+            }
+        });
+
+        $this->addLog('Update cancelled by user');
     }
     /**
      * Cleanup temporary files

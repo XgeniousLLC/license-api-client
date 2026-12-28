@@ -853,6 +853,15 @@ class BatchReplacer
         $statusFile = $this->statusManager->getPaths()['status_file'];
 
         register_shutdown_function(function () use ($statusFile) {
+            // Runs at the end of every request too - only act on a real
+            // fatal error, never lift maintenance after a successful batch.
+            $lastError = error_get_last();
+            $fatalTypes = [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_PARSE, E_USER_ERROR, E_RECOVERABLE_ERROR];
+
+            if (!$lastError || !in_array($lastError['type'] ?? null, $fatalTypes, true)) {
+                return;
+            }
+
             try {
                 $status = is_file($statusFile)
                     ? json_decode((string) @file_get_contents($statusFile), true)

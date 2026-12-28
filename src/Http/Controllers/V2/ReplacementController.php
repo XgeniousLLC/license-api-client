@@ -39,8 +39,15 @@ class ReplacementController extends Controller
             ], 400);
         }
 
+        if (!$this->statusManager->isCompleteStatus($status)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Update status is incomplete or corrupted. Please cancel and start a new update.',
+            ], 409);
+        }
+
         // Check if extraction is complete
-        if ($status['extraction']['status'] !== 'completed') {
+        if (($status['extraction']['status'] ?? null) !== 'completed') {
             return response()->json([
                 'success' => false,
                 'message' => 'Extraction not complete. Please complete extraction first.',

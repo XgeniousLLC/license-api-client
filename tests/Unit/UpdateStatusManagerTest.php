@@ -101,3 +101,32 @@ it('clears the status file on reset', function () {
 
     expect($manager->getStatus())->toBeNull();
 });
+
+it('detects an incomplete status structure', function () {
+    $manager = new UpdateStatusManager();
+
+    expect($manager->isCompleteStatus(['phase' => 'replacement']))->toBeFalse();
+
+    $status = $manager->initiate('2.0.0', []);
+    expect($manager->isCompleteStatus($status))->toBeTrue();
+});
+
+it('returns a clear 409 error instead of undefined array key when status is corrupted', function () {
+    $manager = new UpdateStatusManager();
+    $paths = $manager->getPaths();
+    @mkdir($paths['base'], 0755, true);
+    file_put_contents($paths['status_file'], json_encode([
+        'phase' => 'replacement',
+        'replacement' => ['status' => 'in_progress'],
+    ]));
+
+    $controller = new \Xgenious\XgApiClient\Http\Controllers\V2\ReplacementController();
+    $request = \Illuminate\Http\Request::create('/update/v2/replacement/batch', 'POST', ['batch' => 0]);
+
+    $response = $controller->replaceBatch($request);
+    $data = $response->getData(true);
+
+    expect($response->getStatusCode())->toBe(409)
+        ->and($data['success'])->toBeFalse()
+        ->and($data['message'])->toContain('Update status is incomplete or corrupted');
+});

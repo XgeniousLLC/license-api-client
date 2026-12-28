@@ -2,6 +2,12 @@
 
 All notable changes to `XgApiClient` will be documented in this file.
 
+## 6.10.3 - 2026-December-28
+
+- Fixed: the V2 update status file is now written atomically (temp file + rename) and all read-modify-write operations are serialized with a file lock. Concurrent/rapid status updates can no longer truncate or wipe the status structure, which caused `Undefined array key "extraction"` in `ReplacementController`.
+- Fixed: `ReplacementController::replaceBatch()` now validates the status structure and returns a clear `409 Update status is incomplete or corrupted. Please cancel and start a new update.` response instead of a PHP undefined-array-key error.
+- Fixed: the maintenance-mode shutdown fallback now only runs on real fatal errors. It previously ran at the normal end of every replacement request and lifted maintenance mode after the first batch.
+
 ## 6.10.2 - 2026-December-28
 
 - Fixed: the V2 replacement phase could make the running site unbootable mid-update by copying a new provider/kernel/middleware/manifest before the route and middleware files it references existed (e.g. `Modules/Pos/Providers/RouteServiceProvider.php` required `Modules/Pos/Routes/api.php` before that file was replaced). Replacement now uses a dependency-safe order: ordinary files first, then routes/config/middleware, then kernels/providers, and module manifests last.
